@@ -27,6 +27,7 @@ library
   exposed-modules:
       Lib
       P1
+      P2
       PX
   other-modules:
       Paths_advent2026
