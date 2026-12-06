@@ -30,6 +30,7 @@ library
       P2
       P3
       P4
+      P5
       PX
   other-modules:
       Paths_advent2026
