@@ -24,6 +24,11 @@ dependencies:
 - containers
 - time
 - split
+- psqueues
+- unordered-containers
+- hashable
+- vector
+- parallel
 
 ghc-options:
 - -Wall
@@ -35,7 +40,10 @@ ghc-options:
 - -Wmissing-home-modules
 - -Wpartial-fields
 - -Wredundant-constraints
-
+- -O2
+- -threaded
+- -rtsopts
+- "-with-rtsopts=-N"
 library:
   source-dirs: src
 

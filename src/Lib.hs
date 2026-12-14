@@ -1,6 +1,12 @@
-module Lib (toPair, groupByCount, memoize, dijkstra, textToCoordMap, Coord, addCoords, subtractCoords, mulCoord, Direction(..), move, rotateRight, rotateLeft, reverseDir) where
+{-# LANGUAGE BangPatterns #-}
+module Lib (astar, toPair, groupByCount, memoize, dijkstra, textToCoordMap, Coord, addCoords, subtractCoords, mulCoord, Direction(..), move, rotateRight, rotateLeft, reverseDir) where
 
 import qualified Data.Map as M
+import qualified Data.IntPSQ as Q
+import qualified Data.IntMap.Strict as IM
+import Data.Bits ((.|.), (.&.), Bits (unsafeShiftL))
+import qualified Data.HashMap.Strict as HM
+import Data.Hashable (Hashable)
 
 type Coord = (Int, Int)
 data Direction = DirUp | DirDown | DirLeft | DirRight deriving (Eq, Ord, Show)
@@ -41,54 +47,39 @@ reverseDir DirLeft = DirRight
 reverseDir DirRight = DirLeft
 reverseDir DirDown = DirUp
 
-type DistanceMap a = M.Map a Int
-data Node a = Node Int (DistanceMap a)
-type UnvisitedNodes a = M.Map a (Maybe Int)
-type Nodes a = M.Map a (Node a)
+data St a = St !(HM.HashMap a Int) !Int !(IM.IntMap Int) !(Q.IntPSQ Int a)
 
-dijkstra :: Ord a => Nodes a -> a -> a -> Maybe Int
-dijkstra nodes start = dijkstra' nodes (M.map (const Nothing) nodes) (Just (start, 0))
+astar :: (Hashable a)
+      => (a -> [(a, Int)])   -- neighbours, generated on demand
+      -> (a -> Int)          -- heuristic
+      -> (a -> Bool)         -- goal test
+      -> a -> Maybe Int
+astar next h isGoal start =
+  go (St (HM.singleton start 0) 1 (IM.singleton 0 0) (Q.singleton 0 (prio (h start) 0) start))
+  where
+    prio f g = (f `unsafeShiftL` 32) .|. (0xFFFFFFFF - g)
+    gOf p    = 0xFFFFFFFF - (p .&. 0xFFFFFFFF)   -- use in place of p .&. 0xFFFFFFFF
 
-dijkstra' :: Ord a => Nodes a -> UnvisitedNodes a -> Maybe (a, Int) -> a -> Maybe Int
-dijkstra' _ _ Nothing _ = Nothing
-dijkstra' nodes unvisitedNodes (Just (currentNode, currentDistance)) targetNode
-    | currentNode == targetNode = Just currentDistance
-    | otherwise = 
-        let unvisitedNodes' = updateUnvisited nodes currentDistance currentNode unvisitedNodes
-        in  dijkstraStep nodes targetNode unvisitedNodes'
+    go (St ids n best open) = case Q.minView open of
+      Nothing -> Nothing
+      Just (_, p, cur, open')
+        | isGoal cur -> Just g
+        | otherwise  -> go (foldl' (relax g) (St ids n best open') (next cur))
+        where g = gOf p
 
-dijkstraStep :: Ord a => Nodes a -> a -> UnvisitedNodes a -> Maybe Int
-dijkstraStep input targetNode unvisitedNodes =
-    let nextNode = smallestDistance unvisitedNodes
-    in  dijkstra' input unvisitedNodes nextNode targetNode
+    relax g st@(St ids n best open) (k, w) =
+      case HM.lookup k ids of
+        Nothing -> St (HM.insert k n ids) (n + 1) (IM.insert n new best)
+                      (Q.insert n (prio (new + h k) new) k open)
+        Just i
+          | IM.findWithDefault maxBound i best <= new -> st
+          | otherwise -> St ids n (IM.insert i new best)
+                            (Q.insert i (prio (new + h k) new) k open)
+      where !new = g + w
 
-updateUnvisited :: Ord a => Nodes a -> Int -> a -> UnvisitedNodes a -> UnvisitedNodes a
-updateUnvisited nodes currentDistance currentNode unvisitedNodes = M.delete currentNode $ updateNeighbours nodes currentDistance unvisitedNodes currentNode
+dijkstra :: Hashable a => (a -> [(a, Int)]) -> (a -> Bool) -> a -> Maybe Int
+dijkstra graph start target = astar graph (const 0) start target
 
-updateNeighbours :: Ord a => Nodes a -> Int -> UnvisitedNodes a -> a -> UnvisitedNodes a
-updateNeighbours nodes currentDistance unvisitedNodes = foldl (updateNeighbour currentDistance) unvisitedNodes . M.toList . reachableNeighbours nodes
-
-reachableNeighbours :: Ord a => Nodes a -> a -> DistanceMap a
-reachableNeighbours input nodeName = case input M.! nodeName of (Node _ neighbours) -> neighbours
-
-updateNeighbour :: Ord a => Int -> UnvisitedNodes a -> (a, Int) -> UnvisitedNodes a
-updateNeighbour currentDistance unvisitedNodes (key, distance) =
-    M.adjust (updateDistance (currentDistance + distance)) key unvisitedNodes
-
-smallestDistance :: UnvisitedNodes a -> Maybe (a, Int)
-smallestDistance = M.foldlWithKey minTentativeDistance Nothing
-
-updateDistance :: Int -> Maybe Int -> Maybe Int
-updateDistance d Nothing = Just d
-updateDistance dNew (Just dOld) = Just (min dNew dOld)
-
-minTentativeDistance :: Maybe (a, Int) -> a -> Maybe Int -> Maybe (a, Int)
-minTentativeDistance prev _ Nothing = prev
-minTentativeDistance Nothing key (Just tentativeDistance) = Just (key, tentativeDistance)
-minTentativeDistance prev@(Just (_, prevDistance)) key (Just tentativeDistance)
-    | tentativeDistance < prevDistance = Just (key, tentativeDistance)
-    | otherwise = prev
-    
 memoize :: Ord a => M.Map a b -> a -> (b, M.Map a b) -> (b, M.Map a b)
 memoize cache key f = 
     case M.lookup key cache of
